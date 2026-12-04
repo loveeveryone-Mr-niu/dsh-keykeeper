@@ -96,8 +96,8 @@ dsh-api管理器-11.26/
 
 ```powershell
 $env:ELECTRON_RUN_AS_NODE='1'
-& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\dsh-api管理器-11.26\test\host.test.mjs'
-& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\dsh-api管理器-11.26\test\client.test.mjs'
+& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26\test\host.test.mjs'
+& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26\test\client.test.mjs'
 ```
 
 Host 逻辑用假 ctx 直接跑（不需要启动 DSH）：
@@ -177,7 +177,7 @@ req.method = 'POST'; req.headers = { host: '127.0.0.1:65193', 'x-keykeeper': '1'
 第 0 步：基线测试必须全过，否则不要发。
 
 ```powershell
-$d = 'E:\deepseek研究成果\dsh-api管理器-11.26'
+$d = 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26'
 $env:ELECTRON_RUN_AS_NODE='1'
 $exe = 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe'
 & $exe "$d\test\host.test.mjs"      # 基线 52 项全过
@@ -221,7 +221,7 @@ curl.exe -sS https://api.github.com/repos/loveeveryone-Mr-niu/dsh-keykeeper/cont
 
 - **本机（以 `link:` 安装、源码即运行）**：
   ```powershell
-  git -C 'E:\deepseek研究成果\dsh-api管理器-11.26' pull
+  git -C 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26' pull
   ```
   然后 toggle 插件禁用→启用（`plugin_manager set_plugin(include:keykeeper, enabled:false→true)`）让 Host 重新 import（**只改 `package.json` 不会触发重新 import**，见「版本与发布」），浏览器 `Ctrl+R` 刷新 Client。
 - **别的电脑**：DSH → 设置 → 插件 → 安装，填 `git@github.com:loveeveryone-Mr-niu/dsh-keykeeper.git`（**别填 `https://github.com/...`**，对端网络可能同样被拦）。装成 git 克隆后同样用 `git pull` 更新，插件数据仍在 `$DSH_HOME/keykeeper/`，pull 不会动它。
