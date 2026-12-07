@@ -810,8 +810,89 @@ function normalizeBaseURL(raw) {
   return `${url.origin}${pathname}`
 }
 
-// 地址探测候选：只给域名/半个地址时，猜出最常见的几种 API 根路径
-function probeCandidates(raw) {
+// 从主机名推出主域名（siliconflow.cn / volcengine.com），用于猜 api. 子域
+function registrableDomain(host) {
+  const parts = String(host || '')
+    .toLowerCase()
+    .replace(/\.+$/, '')
+    .split('.')
+    .filter(Boolean)
+  if (parts.length <= 2) return parts.join('.')
+  const tld = parts[parts.length - 1]
+  const sld = parts[parts.length - 2]
+  if (['com', 'co', 'net', 'org', 'gov', 'edu', 'ac'].includes(sld) && tld.length === 2) {
+    return parts.slice(-3).join('.')
+  }
+  return parts.slice(-2).join('.')
+}
+
+// 主机候选：原主机、api.<主机>、api.<主域名>、<主域名>
+function hostVariants(host) {
+  const out = []
+  const push = (h) => {
+    const value = String(h || '')
+      .toLowerCase()
+      .replace(/\.+$/, '')
+    if (value && !out.includes(value)) out.push(value)
+  }
+  const h = String(host || '').toLowerCase().replace(/\.+$/, '')
+  const bare = h.replace(/^api\./, '')
+  const domain = registrableDomain(h)
+  push(h)
+  push(`api.${bare}`)
+  if (domain && domain !== bare) push(`api.${domain}`)
+  if (domain && domain !== bare) push(domain)
+  return out
+}
+
+const PAGE_HINT_URL = /https?:\/\/[A-Za-z0-9][A-Za-z0-9._-]*(?::\d+)?(?:\/[A-Za-z0-9._~-]*){0,4}/g
+const PAGE_HINT_FIELD = /["'](?:base_?url|baseURL|api_?url|apiURL|apiBase|endpoint)["']\s*[:=]\s*["'](https?:[^"']{6,200})["']/gi
+
+// 用户给的是网页时，抓一次页面源码，从里面找 API 端点线索（只读 GET，绝不带 Key）
+async function pageHints(pageURL) {
+  const out = []
+  const add = (candidate) => {
+    const text = String(candidate || '').trim().replace(/[),.;"']+$/, '')
+    if (!text) return
+    let base
+    try {
+      base = normalizeBaseURL(text)
+    } catch {
+      return
+    }
+    if (!base || out.includes(base)) return
+    let pathname = ''
+    try {
+      pathname = new URL(base).pathname
+    } catch {
+      return
+    }
+    const isEndpoint = /\/v\d+[a-z0-9]*/i.test(pathname) || /[?&]key=/.test(base)
+    const apiHost = /^api\./i.test(new URL(base).hostname)
+    const docLike = /\.(js|json|php|aspx?|jsp)$/i.test(pathname)
+    // 只收「看起来像接口」的地址，避免把页面自己的 css/png 收进来
+    if (isEndpoint || apiHost || docLike) out.push(base)
+  }
+  let res
+  try {
+    res = await fetch(pageURL, { headers: { accept: 'text/html,application/json;q=0.8' }, signal: AbortSignal.timeout(5000) })
+  } catch {
+    return out
+  }
+  let text = ''
+  try {
+    text = await res.text()
+  } catch {
+    return out
+  }
+  text = String(text || '').slice(0, 300000)
+  for (const match of text.match(PAGE_HINT_FIELD) || []) add(match.replace(PAGE_HINT_FIELD, '$1'))
+  for (const match of text.match(PAGE_HINT_URL) || []) add(match)
+  return out.slice(0, 4)
+}
+
+// 地址探测候选：网页地址、域名、半个地址都行；用户给的网页会抓一次找线索，再按 api. 子域猜想
+async function probeCandidates(raw) {
   const input = String(raw || '').trim()
   if (!input) return []
   const out = []
@@ -822,22 +903,34 @@ function probeCandidates(raw) {
     } catch {}
   }
   const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(input)
-  const bare = input.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-  const host = bare.split(/[/?#]/)[0]
-  const rest = bare.slice(host.length).replace(/[/?#].*$/, '')
-  if (!host) return []
-  if (hasScheme && rest) {
-    add(input)
-    if (!/\/v\d+[a-z0-9]*$/i.test(input.replace(/\/+$/, ''))) add(`${input.replace(/\/+$/, '')}/v1`)
-    add(`${input.replace(/\/+$/, '')}/openai/v1`)
-  } else {
-    add(`https://${host}/v1`)
-    if (!/^api\./i.test(host)) add(`https://api.${host}/v1`)
-    add(`https://${host}/openai/v1`)
-    add(`https://${host}/api/v1`)
-    add(host)
+  let parsed
+  try {
+    parsed = new URL(hasScheme ? input : `https://${input}`)
+  } catch {
+    return []
   }
-  return out.slice(0, 6)
+  const host = parsed.hostname
+  if (!host) return []
+  const pathPart = parsed.pathname.replace(/\/+$/, '')
+  const looksLikePage =
+    /\.(html?|php|aspx?|jsp)$/i.test(pathPart) || (Boolean(pathPart) && !/\/v\d+|\/api\/v\d+|\/openai\/|\/compatible/i.test(pathPart))
+  // 1) 用户给的就是接口地址：先按原样试
+  if (pathPart && !looksLikePage) {
+    const explicitBase = `${parsed.origin}${pathPart}`
+    add(explicitBase)
+    if (!/\/v\d+[a-z0-9]*$/i.test(explicitBase)) add(`${explicitBase}/v1`)
+  }
+  // 2) 网页地址：从页面源码里找线索（最准，排在最前面）
+  if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+    const hints = await pageHints(`${parsed.origin}${parsed.pathname}`)
+    hints.forEach(add)
+  }
+  // 3) 主机与主域名推导：api. 子域几乎都是接口域名
+  for (const h of hostVariants(host)) add(`https://${h}/v1`)
+  add(`https://${host}/openai/v1`)
+  add(`https://${host}/api/v1`)
+  add(parsed.origin)
+  return out.slice(0, 8)
 }
 
 // 探测单个候选地址：用 GET /models 区分「可用 / 地址对但 Key 错 / 不是 API / 连不上」
@@ -1637,17 +1730,17 @@ export default {
         }
       })
 
-      // --- 地址探测助手：只给域名/半个地址，猜出可用的 API 根地址 ---
+      // --- 地址探测助手：给网页地址、域名或半个地址，都能猜出可用的 API 根地址 ---
       registerApi(ctx, disposers, '/keykeeper/api/provider/probe', async (req, res) => {
         requireUnlocked()
         const body = await readJson(req)
         const input = String(body.input || body.address || '').trim()
         const key = String(body.key || '').trim()
         if (!input) {
-          send(res, 400, { error: '请输入 API 地址或域名' })
+          send(res, 400, { error: '请输入网页地址、API 地址或域名' })
           return
         }
-        const candidates = probeCandidates(input)
+        const candidates = await probeCandidates(input)
         if (!candidates.length) {
           send(res, 400, { error: '这个地址没法解析，请检查格式' })
           return

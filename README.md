@@ -3,7 +3,7 @@
 DSH 的本地钥匙保险库：集中保存各家模型 API Key、加密落盘、一键写入 DSH 模型配置，并顺带看余额、跳官方充值页。
 
 - 插件 ID：`dsh-keykeeper`（bundle 条目 `keykeeper`）
-- 版本：0.4.3（完整使用说明与排错见 [docs/使用说明.md](./docs/使用说明.md)）
+- 版本：0.4.4（完整使用说明与排错见 [docs/使用说明.md](./docs/使用说明.md)）
 - 源码目录：`E:\deepseek研究成果\已完成-dsh-api管理器-11.26`
 - 已安装：以 `link:` 方式挂在 profile `desktop`（不复制源码，改完源码刷新/重启即生效）
 
@@ -18,7 +18,7 @@ DSH 的本地钥匙保险库：集中保存各家模型 API Key、加密落盘�
 | 自动检测模型 | 保存 Key 后自动 GET `{baseURL}/models` 拉该平台真实模型 id，过滤向量/重排/绘图/语音类，挑 8 个对话模型写进路由；也可手动点「检测并配置」重跑 |
 | 自选模型 | 点「选择模型…」弹出该平台全部对话模型清单（搜索 + 勾选，可全选/清空），只把勾中的模型写进 DSH 路由，适合硅基流动这类“模型市场”平台 |
 | 自定义平台 | 密钥页「➕ 自定义平台」：名称随便起（路由 id 自动生成 `custom-<slug>`），只填 API 地址 + 协议 + Key，自动拉模型清单勾选（拉不到可手填 model id），可选填上下文长度、网页地址；保存即写入 `kk-custom-*` 路由，可编辑、可删除。任何 OpenAI/Anthropic/Gemini 兼容的中转站、自建网关、本地兼容代理都能接 |
-| 地址探测助手 | 只填域名也能用：按 `https://host/v1`、`https://api.host/v1`、`/openai/v1`、`/api/v1` 等候选逐个请求 `/models`，区分「可用 / Key 无效(401) / 不是 API(404 或网页) / 连不上」，点一条结果自动填入，不用翻文档 |
+| 地址探测助手 | 网页、域名、半个地址都能粘：先 GET 一次你给的网页、从源码里找 `baseURL`/`/v1` 端点（这一枪不带 Key），再按 `https://host/v1`、`https://api.host/v1`、`https://api.主域名/v1`（自动去掉 cloud./console. 前缀）、`/openai/v1`、`/api/v1` 等候选逐个请求 `/models`，区分「可用 / Key 无效(401) / 不是 API(404 或网页) / 连不上」，点一条结果自动填入 |
 | 测试对话 / 设为默认 | 用真实 Key 发一条最小对话验证连通并显示耗时；「设为默认」把该平台模型写进 DSH 的 `agent-default-model`（不可写时提示手动设置） |
 | 余额 | 官方接口可自动查的：DeepSeek、Moonshot、阶跃 StepFun、OpenRouter；其余平台显示“去控制台看”（硅基流动的 `/v1/user/info` 已于 2026-08-14 下线，改为只读显示充值余额需去控制台）。支持任意 OpenAI 兼容中转的自定义余额接口（URL + 请求头名/前缀 + JSON 字段路径 + 独立 Key；URL 必须 https） |
 | 充值 | 每个平台一张卡，“充值/控制台”按钮用系统浏览器打开官方页面；链接可在 `ui.rechargeOverrides` 里覆盖。**不代付、不碰支付** |
@@ -46,7 +46,7 @@ $env:ELECTRON_RUN_AS_NODE='1'
 & 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26\test\client.test.mjs'
 ```
 
-当前基线：Host 71 项、Client 20 项、迁移 5 项，全部通过。
+当前基线：Host 74 项、Client 20 项、迁移 5 项，全部通过。
 
 ## 使用
 

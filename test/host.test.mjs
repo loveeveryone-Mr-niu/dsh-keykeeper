@@ -375,6 +375,22 @@ globalThis.fetch = async (url, init = {}) => {
     if (!auth) return stubJson(401, { error: 'invalid api key' })
     return stubJson(200, { data: [{ id: 'gpt-4o-mini' }, { id: 'text-embedding-3-small' }, { id: 'claude-sonnet-4-5' }] })
   }
+  if (u.startsWith('https://console.rtest.example')) {
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'text/html; charset=utf-8' },
+      async text() {
+        return '<html><body><script>window.__CFG__ = {"baseURL":"https://api2.rtest.example/v1","docs":"https://docs.rtest.example/guide"}</script></body></html>'
+      },
+    }
+  }
+  if (u.startsWith('https://api2.rtest.example/v1/models')) {
+    return stubJson(200, { data: [{ id: 'rtest-chat-1', context_length: 32000 }] })
+  }
+  if (u.startsWith('https://api.rtest.example/v1/models')) {
+    return stubJson(200, { data: [{ id: 'rtest-host-1' }] })
+  }
   return stubJson(404, { error: 'unexpected ' + u })
 }
 
@@ -394,6 +410,22 @@ check(
   r.json().best,
 )
 check('probe response never echoes key', !JSON.stringify(r.json()).includes('sk-relay-1'), 'key leaked into probe response')
+
+r = await call('/keykeeper/api/provider/probe', 'POST', { input: 'https://console.rtest.example/app', key: 'sk-rtest-1' })
+check(
+  'probe reads endpoint hint from webpage',
+  r.code === 200 && r.json().best && r.json().best.baseURL === 'https://api2.rtest.example/v1',
+  r.json(),
+)
+const pageHit = fetchLog.find((x) => x.url.startsWith('https://console.rtest.example'))
+check('probe never sends key to the webpage', Boolean(pageHit) && pageHit.auth === null, pageHit)
+
+r = await call('/keykeeper/api/provider/probe', 'POST', { input: 'cloud.rtest.example' })
+check(
+  'probe derives api. from a console subdomain',
+  r.code === 200 && r.json().best && r.json().best.baseURL === 'https://api.rtest.example/v1',
+  r.json().best,
+)
 
 r = await call('/keykeeper/api/provider/custom/models', 'POST', {
   api: 'openai-completions',

@@ -481,7 +481,7 @@ window.__ModuleLoader__.load({
                     { style: { display: 'flex', gap: 8 } },
                     h('input', {
                       className: 'kk-input kk-grow',
-                      placeholder: 'https://api.example.com/v1（只填域名也行，点右侧探测）',
+                      placeholder: '粘贴网页地址或 API 地址都行，例如 https://cloud.siliconflow.cn',
                       value: editor.address,
                       onChange: (e) => patchEditor({ address: e.target.value }),
                     }),
@@ -491,7 +491,7 @@ window.__ModuleLoader__.load({
                       editor.probing ? '探测中…' : '探测地址',
                     ),
                   ),
-                  h('span', { className: 'kk-muted' }, '带 /chat/completions 也能识别；只填域名会依次尝试 /v1、api. 前缀、/openai/v1 等组合。'),
+                  h('span', { className: 'kk-muted' }, '给网页会自动从页面里找 API 端点，并尝试同站 api. 子域名与 /v1、/openai/v1 等组合；带 /chat/completions 也能识别。'),
                   editor.probe
                     ? h(
                         'div',
