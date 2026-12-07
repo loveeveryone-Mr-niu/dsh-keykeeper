@@ -3,7 +3,7 @@
 DSH 的本地钥匙保险库：集中保存各家模型 API Key、加密落盘、一键写入 DSH 模型配置，并顺带看余额、跳官方充值页。
 
 - 插件 ID：`dsh-keykeeper`（bundle 条目 `keykeeper`）
-- 版本：0.4.1（完整使用说明与排错见 [docs/使用说明.md](./docs/使用说明.md)）
+- 版本：0.4.3（完整使用说明与排错见 [docs/使用说明.md](./docs/使用说明.md)）
 - 源码目录：`E:\deepseek研究成果\已完成-dsh-api管理器-11.26`
 - 已安装：以 `link:` 方式挂在 profile `desktop`（不复制源码，改完源码刷新/重启即生效）
 
@@ -17,6 +17,8 @@ DSH 的本地钥匙保险库：集中保存各家模型 API Key、加密落盘�
 | 写入 DSH | 为每个平台生成路由 `kk-<平台>` 和凭据 `KEYKEEPER_KK_<平台>_API_KEY`，调用 `settings.update('llm-pi-ai', …)` 热写入；模型选择器立即可用。换 Key 或导入后会自动同步已应用路由的凭据。写入失败时返回 YAML 片段，可手工粘贴到 `llm-pi-ai` 配置 |
 | 自动检测模型 | 保存 Key 后自动 GET `{baseURL}/models` 拉该平台真实模型 id，过滤向量/重排/绘图/语音类，挑 8 个对话模型写进路由；也可手动点「检测并配置」重跑 |
 | 自选模型 | 点「选择模型…」弹出该平台全部对话模型清单（搜索 + 勾选，可全选/清空），只把勾中的模型写进 DSH 路由，适合硅基流动这类“模型市场”平台 |
+| 自定义平台 | 密钥页「➕ 自定义平台」：名称随便起（路由 id 自动生成 `custom-<slug>`），只填 API 地址 + 协议 + Key，自动拉模型清单勾选（拉不到可手填 model id），可选填上下文长度、网页地址；保存即写入 `kk-custom-*` 路由，可编辑、可删除。任何 OpenAI/Anthropic/Gemini 兼容的中转站、自建网关、本地兼容代理都能接 |
+| 地址探测助手 | 只填域名也能用：按 `https://host/v1`、`https://api.host/v1`、`/openai/v1`、`/api/v1` 等候选逐个请求 `/models`，区分「可用 / Key 无效(401) / 不是 API(404 或网页) / 连不上」，点一条结果自动填入，不用翻文档 |
 | 测试对话 / 设为默认 | 用真实 Key 发一条最小对话验证连通并显示耗时；「设为默认」把该平台模型写进 DSH 的 `agent-default-model`（不可写时提示手动设置） |
 | 余额 | 官方接口可自动查的：DeepSeek、Moonshot、阶跃 StepFun、OpenRouter；其余平台显示“去控制台看”（硅基流动的 `/v1/user/info` 已于 2026-08-14 下线，改为只读显示充值余额需去控制台）。支持任意 OpenAI 兼容中转的自定义余额接口（URL + 请求头名/前缀 + JSON 字段路径 + 独立 Key；URL 必须 https） |
 | 充值 | 每个平台一张卡，“充值/控制台”按钮用系统浏览器打开官方页面；链接可在 `ui.rechargeOverrides` 里覆盖。**不代付、不碰支付** |
@@ -44,7 +46,7 @@ $env:ELECTRON_RUN_AS_NODE='1'
 & 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26\test\client.test.mjs'
 ```
 
-当前基线：Host 52 项、Client 14 项，全部通过。
+当前基线：Host 71 项、Client 20 项、迁移 5 项，全部通过。
 
 ## 使用
 
@@ -53,16 +55,18 @@ $env:ELECTRON_RUN_AS_NODE='1'
 1. 打开 **设置 → 钥匙管家**（侧边栏独立页）；或设置 → 模型最下方的「🔑 钥匙管家」卡片；或点输入框右下角的钥匙药丸。首次打开先设主密码（至少 6 位，建议 10 位以上）。
 2. 密钥页：粘贴 keys.txt、点「从文件读取」选 `keys.txt`/`.json`、逐个平台填 Key，或从备份导入。
 3. 保存 Key 即自动「检测并配置」：插件拉取该平台真实模型、挑 8 个写入 DSH；成功后点「测试对话」确认连通，需要就点「设为默认」。
+   - 没有你要的平台？点 **「➕ 自定义平台」**：名称随便起，填 API 地址（不知道就点「探测地址」逐个试）+ 协议 + Key，自动拉模型或手填 model id，保存即写入。
 4. 余额页点「刷新」；充值页点卡片跳官方收银台。
 5. 设置页：改主密码、导出明文备份、导入备份、查看保险库路径、手动上锁、**运行自检**（写 DSH 没反应时先跑它：检查 settings 服务、`llm-pi-ai` 入口、凭据服务、已写入路由）。
 
 ## 数据与迁移
 
-- 保险库：`%USERPROFILE%\.dsh\keykeeper\vault.json`（可用 `DSH_KEYKEEPER_VAULT` 指向任意路径，例如 `F:\deepseekwork\vault.json`）。
+- 保险库：`<插件目录>\data\vault.json`（0.4.2 起数据跟着插件走；升级时自动从 `%USERPROFILE%\.dsh\keykeeper\` 复制过来并保留旧文件）。可用 `DSH_KEYKEEPER_DATA` 换整个数据目录，或 `DSH_KEYKEEPER_VAULT` 精确指定库文件。
+- `data\` 已写进 `.gitignore`：保险库虽然加密，也不该进仓库。
 - 余额缓存：同目录 `balance-cache.json`（只有余额数字和时间，不含 key）。
 - 挂载戳：同目录 `last-mount.json`（每次 Host 端加载插件时写入时间与版本号，可用来确认运行中的 DSH 是否已加载最新代码）。
-- 换电脑：拷走 `vault.json`，在新机器导入并输入原主密码即可；或在旧机「导出明文备份」，新机导入后重新设密码。
-- 卸载插件不会删除保险库文件；确需清除请手动删目录。
+- 换电脑：整个插件文件夹（含 `data\`）拷过去 → 在新机安装一次 → 用原主密码解锁 → 对要用的平台点「检测并配置」重建本机路由（`link:` 登记和凭据/路由都是每台机器本地的）。
+- 卸载插件不会删除 `data\`；确需清除请手动删目录。
 
 ## 安全边界
 

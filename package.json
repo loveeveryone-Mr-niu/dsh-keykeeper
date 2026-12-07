@@ -1,6 +1,6 @@
 {
   "name": "dsh-keykeeper",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "private": true,
   "type": "module",
   "description": "加密钥匙管家：本地保存各平台 API Key，查看余额/订阅额度，一键写入 DSH 模型配置，一键跳转官方充值。",
@@ -22,7 +22,7 @@
     "scripts"
   ],
   "scripts": {
-    "test": "node test/host.test.mjs && node test/client.test.mjs"
+    "test": "node test/host.test.mjs && node test/client.test.mjs && node test/migrate.test.mjs && node test/migrate-guard.test.mjs"
   },
   "dsh": {
     "bundle": {

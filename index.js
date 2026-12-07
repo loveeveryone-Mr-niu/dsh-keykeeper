@@ -3,14 +3,22 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 
 // ---------------------------------------------------------------------------
 // dsh-keykeeper — 加密钥匙管家（Host 端）
-// build: 0.2.2（改动本文件后，禁用/启用插件会让 DSH 重新 import）
+// build: 0.4.2（改动本文件后，禁用/启用插件会让 DSH 重新 import）
 // ---------------------------------------------------------------------------
 
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-const VAULT_PATH = process.env.DSH_KEYKEEPER_VAULT || path.join(DSH_HOME, 'keykeeper', 'vault.json')
+// 便携数据目录：默认 <插件目录>\data（vault.json / balance-cache.json / last-mount.json 都在里面）。
+// 这样「拷走整个插件文件夹」就等于连保险库一起搬走；仍可用环境变量改位置：
+//   DSH_KEYKEEPER_DATA=<目录>   改整个数据目录
+//   DSH_KEYKEEPER_VAULT=<文件>  只精确指定保险库文件
+const PLUGIN_ROOT = path.dirname(fileURLToPath(import.meta.url))
+const LEGACY_VAULT_PATH = path.join(DSH_HOME, 'keykeeper', 'vault.json')
+const DATA_DIR = process.env.DSH_KEYKEEPER_DATA || path.join(PLUGIN_ROOT, 'data')
+const VAULT_PATH = process.env.DSH_KEYKEEPER_VAULT || path.join(DATA_DIR, 'vault.json')
 const CACHE_PATH = path.join(path.dirname(VAULT_PATH), 'balance-cache.json')
 const SETTINGS_NS = 'llm-pi-ai'
 const DEFAULT_AUTO_LOCK_MIN = 15
@@ -39,6 +47,26 @@ function writeMountStamp() {
     fs.writeFileSync(MOUNT_STAMP, JSON.stringify({ at: new Date().toISOString(), pid: process.pid, version: PKG.version || 'unknown' }))
   } catch {}
 }
+
+// 旧版把保险库放在 $DSH_HOME\keykeeper\：新位置还没有库、旧位置有时，自动拷一份过来。
+// 只复制不删除——旧文件先留着当回滚点，确认新库能正常解锁后手动删掉即可。
+function migrateLegacyVault() {
+  try {
+    if (process.env.DSH_KEYKEEPER_VAULT) return // 用户显式指定了库文件，不擅自搬
+    if (path.resolve(LEGACY_VAULT_PATH) === path.resolve(VAULT_PATH)) return
+    if (fs.existsSync(VAULT_PATH) || !fs.existsSync(LEGACY_VAULT_PATH)) return
+    ensureDirSync(path.dirname(VAULT_PATH))
+    fs.copyFileSync(LEGACY_VAULT_PATH, VAULT_PATH)
+    for (const name of ['balance-cache.json']) {
+      const from = path.join(path.dirname(LEGACY_VAULT_PATH), name)
+      if (fs.existsSync(from)) fs.copyFileSync(from, path.join(path.dirname(VAULT_PATH), name))
+    }
+    log('legacy vault copied into plugin folder:', VAULT_PATH)
+  } catch (err) {
+    log('legacy vault migration failed:', err && err.message ? err.message : err)
+  }
+}
+migrateLegacyVault()
 
 // ---------------------------------------------------------------------------
 // 小工具
@@ -727,11 +755,181 @@ function normalizeModels(models) {
   const list = Array.isArray(models) ? models : []
   const out = []
   for (const m of list) {
-    if (typeof m === 'string' && m.trim()) out.push({ id: m.trim(), name: m.trim() })
-    else if (m && typeof m.id === 'string' && m.id.trim()) out.push({ id: m.id.trim(), name: (m.name || m.id).trim() })
+    let id = null
+    let name = null
+    let extra = null
+    if (typeof m === 'string' && m.trim()) {
+      id = m.trim()
+      name = id
+    } else if (m && typeof m.id === 'string' && m.id.trim()) {
+      id = m.id.trim()
+      name = (m.name || m.id).trim()
+      extra = m
+    }
+    if (!id) continue
+    const item = { id, name }
+    const cw = extra ? Number(extra.contextWindow) : NaN
+    if (Number.isFinite(cw) && cw > 0) item.contextWindow = Math.floor(cw)
+    if (extra && Array.isArray(extra.reasoningEfforts) && extra.reasoningEfforts.length) {
+      item.reasoningEfforts = extra.reasoningEfforts.map(String)
+    }
+    out.push(item)
   }
   if (!out.length) return null
   return out
+}
+
+// ---------------------------------------------------------------------------
+// 自定义平台（导入任意 OpenAI/Anthropic/Gemini 兼容接口）
+// ---------------------------------------------------------------------------
+
+const ALLOWED_APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
+const CUSTOM_GROUP = '自定义'
+const CUSTOM_ID_PREFIX = 'custom-'
+const BASE_PATH_SUFFIX = /\/+(chat\/completions|completions|responses|messages|models)\/?$/i
+
+// 把用户粘贴的各种写法收敛成 DSH 需要的 baseURL：
+// https://x/v1/chat/completions -> https://x/v1；不带协议自动补 https；公网强制 https
+function normalizeBaseURL(raw) {
+  let text = String(raw || '').trim()
+  if (!text) throw new Error('API 地址不能为空')
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `https://${text}`
+  let url
+  try {
+    url = new URL(text)
+  } catch {
+    throw new Error('API 地址不是合法的 URL')
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('API 地址必须是 http(s)')
+  if (url.protocol === 'http:' && !isLoopbackHostname(url.hostname)) {
+    throw new Error('公网地址必须用 https（本机 localhost 可用 http）')
+  }
+  if (url.username || url.password) throw new Error('API 地址里不要带账号密码')
+  let pathname = url.pathname.replace(/\/+$/, '')
+  while (BASE_PATH_SUFFIX.test(pathname)) pathname = pathname.replace(BASE_PATH_SUFFIX, '').replace(/\/+$/, '')
+  return `${url.origin}${pathname}`
+}
+
+// 地址探测候选：只给域名/半个地址时，猜出最常见的几种 API 根路径
+function probeCandidates(raw) {
+  const input = String(raw || '').trim()
+  if (!input) return []
+  const out = []
+  const add = (u) => {
+    try {
+      const base = normalizeBaseURL(u)
+      if (base && !out.includes(base)) out.push(base)
+    } catch {}
+  }
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(input)
+  const bare = input.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+  const host = bare.split(/[/?#]/)[0]
+  const rest = bare.slice(host.length).replace(/[/?#].*$/, '')
+  if (!host) return []
+  if (hasScheme && rest) {
+    add(input)
+    if (!/\/v\d+[a-z0-9]*$/i.test(input.replace(/\/+$/, ''))) add(`${input.replace(/\/+$/, '')}/v1`)
+    add(`${input.replace(/\/+$/, '')}/openai/v1`)
+  } else {
+    add(`https://${host}/v1`)
+    if (!/^api\./i.test(host)) add(`https://api.${host}/v1`)
+    add(`https://${host}/openai/v1`)
+    add(`https://${host}/api/v1`)
+    add(host)
+  }
+  return out.slice(0, 6)
+}
+
+// 探测单个候选地址：用 GET /models 区分「可用 / 地址对但 Key 错 / 不是 API / 连不上」
+async function probeEndpoint(baseURL, key) {
+  const headers = { accept: 'application/json' }
+  if (key) headers.authorization = `Bearer ${key}`
+  const started = Date.now()
+  let res
+  try {
+    res = await fetch(`${joinBase(baseURL)}/models`, { headers, signal: AbortSignal.timeout(6000) })
+  } catch (e) {
+    return { baseURL, verdict: 'unreachable', status: 0, ms: Date.now() - started, error: String((e && e.message) || e).slice(0, 160) }
+  }
+  const text = await res.text()
+  const ms = Date.now() - started
+  const type = res.headers && typeof res.headers.get === 'function' ? String(res.headers.get('content-type') || '') : ''
+  if (res.ok) {
+    let ids = []
+    try {
+      ids = idsFromModelsPayload(JSON.parse(text))
+    } catch {}
+    if (ids.length) return { baseURL, verdict: 'ok', status: res.status, ms, count: ids.length, models: ids.slice(0, 200) }
+    if (/json/i.test(type)) return { baseURL, verdict: 'json-empty', status: res.status, ms }
+    return { baseURL, verdict: 'not-api', status: res.status, ms, error: '返回的不是模型列表 JSON（可能是网页）' }
+  }
+  const verdict =
+    res.status === 401 || res.status === 403 ? 'auth' : res.status === 400 || res.status === 404 || res.status === 405 ? 'not-api' : 'error'
+  return { baseURL, verdict, status: res.status, ms, error: text.slice(0, 160) }
+}
+
+// 自定义平台在 vault.providers 里以 { custom: true, displayName, api, baseURL, key, models, webURL } 存
+function customCatalog(vault) {
+  const out = []
+  for (const [id, entry] of Object.entries((vault && vault.providers) || {})) {
+    if (!entry || !entry.custom) continue
+    out.push({
+      id,
+      name: entry.displayName || id,
+      group: CUSTOM_GROUP,
+      kind: 'api',
+      api: entry.api || 'openai-completions',
+      baseURL: entry.baseURL || null,
+      models: entry.models || [],
+      keyPage: entry.keyPage || null,
+      recharge: entry.webURL || null,
+      console: entry.webURL || null,
+      balanceApi: false,
+      note: null,
+      custom: true,
+    })
+  }
+  return out
+}
+
+// 内置平台与自定义平台统一解析；所有按 id 找平台的地方都走这里
+function providerFor(vault, id) {
+  const builtin = PROVIDER_MAP.get(id)
+  if (builtin) return builtin
+  const entry = vault && vault.providers ? vault.providers[id] : null
+  if (!entry || !entry.custom) return null
+  return {
+    id,
+    name: entry.displayName || id,
+    group: CUSTOM_GROUP,
+    kind: 'api',
+    api: entry.api || 'openai-completions',
+    baseURL: entry.baseURL || null,
+    models: entry.models || [],
+    keyPage: entry.keyPage || null,
+    recharge: entry.webURL || null,
+    console: entry.webURL || null,
+    custom: true,
+  }
+}
+
+function slugifyName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+}
+
+// 自定义平台 id 一律 custom-*，与内置 22 个平台天然不冲突
+function customIdFor(vault, name) {
+  const base = CUSTOM_ID_PREFIX + (slugifyName(name) || 'site')
+  let id = base
+  let n = 2
+  while ((vault.providers && vault.providers[id]) || PROVIDER_MAP.has(id)) {
+    id = `${base}-${n++}`
+  }
+  return id
 }
 
 function yamlSnippet(providers) {
@@ -941,7 +1139,7 @@ async function testProviderChat(provider, entry, model) {
 }
 
 async function applyProvider(ctx, vault, id) {
-  const provider = PROVIDER_MAP.get(id)
+  const provider = providerFor(vault, id)
   const entry = vault.providers && vault.providers[id]
   if (!provider) throw new Error('未知平台')
   if (provider.kind === 'subscription') throw new Error('订阅类平台不写入 DSH 模型')
@@ -1035,7 +1233,7 @@ function buildStatus(ctx, vault, applied) {
     vaultPath: locked ? null : VAULT_PATH,
     autoLockMinutes: Number.isFinite(autoLockMinutes) ? autoLockMinutes : DEFAULT_AUTO_LOCK_MIN,
     settingsAvailable: Boolean(ctx.get('settings')),
-    providers: publicCatalog().map((p) => {
+    providers: [...publicCatalog(), ...(locked ? [] : customCatalog(vault))].map((p) => {
       const entry = vault && vault.providers ? vault.providers[p.id] : null
       const bal = cache.items[p.id] || (cache.items[`custom:${p.id}`] || null)
       return {
@@ -1249,7 +1447,7 @@ export default {
         const vault = requireUnlocked()
         const body = await readJson(req)
         const id = String(body.providerId || '')
-        const provider = PROVIDER_MAP.get(id)
+        const provider = providerFor(vault, id)
         if (!provider || provider.kind === 'subscription') {
           send(res, 400, { error: '未知或不可配置的平台' })
           return
@@ -1259,7 +1457,9 @@ export default {
           send(res, 400, { error: 'API Key 不能为空' })
           return
         }
-        const entry = { key, addedAt: nowIso() }
+        const prev = vault.providers[id]
+        // 自定义平台的名称/地址/协议要保留，只换 Key
+        const entry = prev && prev.custom ? { ...prev, key, addedAt: nowIso() } : { key, addedAt: nowIso() }
         if (body.baseURL) entry.baseURL = String(body.baseURL)
         if (body.api) entry.api = String(body.api)
         const models = normalizeModels(body.models)
@@ -1381,7 +1581,7 @@ export default {
         const applied = []
         const failed = []
         for (const [id, entry] of Object.entries(vault.providers || {})) {
-          const provider = PROVIDER_MAP.get(id)
+          const provider = providerFor(vault, id)
           if (!provider || provider.kind === 'subscription' || !entry.key) continue
           const routeId = routeIdFor(id)
           const ref = refFor(routeId)
@@ -1437,12 +1637,149 @@ export default {
         }
       })
 
+      // --- 地址探测助手：只给域名/半个地址，猜出可用的 API 根地址 ---
+      registerApi(ctx, disposers, '/keykeeper/api/provider/probe', async (req, res) => {
+        requireUnlocked()
+        const body = await readJson(req)
+        const input = String(body.input || body.address || '').trim()
+        const key = String(body.key || '').trim()
+        if (!input) {
+          send(res, 400, { error: '请输入 API 地址或域名' })
+          return
+        }
+        const candidates = probeCandidates(input)
+        if (!candidates.length) {
+          send(res, 400, { error: '这个地址没法解析，请检查格式' })
+          return
+        }
+        const results = []
+        for (const baseURL of candidates) {
+          const r = await probeEndpoint(baseURL, key)
+          results.push(r)
+          if (r.verdict === 'ok') break
+        }
+        const best =
+          results.find((r) => r.verdict === 'ok') ||
+          results.find((r) => r.verdict === 'auth') ||
+          results.find((r) => r.verdict === 'json-empty') ||
+          null
+        send(res, 200, { ok: true, input, candidates, results, best })
+      })
+
+      // --- 自定义平台：只拉模型列表（不写库，方便表单里勾选） ---
+      registerApi(ctx, disposers, '/keykeeper/api/provider/custom/models', async (req, res) => {
+        requireUnlocked()
+        const body = await readJson(req)
+        const api = ALLOWED_APIS.includes(String(body.api || '')) ? String(body.api) : 'openai-completions'
+        let baseURL
+        try {
+          baseURL = normalizeBaseURL(body.baseURL)
+        } catch (e) {
+          send(res, 400, { error: String((e && e.message) || e) })
+          return
+        }
+        const key =
+          String(body.key || '').trim() || (body.id && vault.providers[body.id] && vault.providers[body.id].custom ? vault.providers[body.id].key : '')
+        if (!key) {
+          send(res, 400, { error: '先填 API Key 才能拉取模型列表' })
+          return
+        }
+        let ids
+        try {
+          ids = await listProviderModels({ api, baseURL }, { api, baseURL, key })
+        } catch (e) {
+          send(res, 200, { ok: false, baseURL, status: (e && e.status) || 0, error: String((e && e.message) || e) })
+          return
+        }
+        const chat = ids.filter((x) => !MODEL_EXCLUDE.test(x))
+        send(res, 200, { ok: true, baseURL, count: ids.length, chatCount: chat.length, models: chat })
+      })
+
+      // --- 自定义平台：保存并写入 DSH 模型路由 ---
+      registerApi(ctx, disposers, '/keykeeper/api/provider/custom/save', async (req, res) => {
+        const vault = requireUnlocked()
+        const body = await readJson(req)
+        const id = String(body.id || '').trim()
+        const existing = id && vault.providers[id] && vault.providers[id].custom ? vault.providers[id] : null
+        const name = String(body.name || '').trim() || (existing && existing.displayName) || ''
+        if (!name) {
+          send(res, 400, { error: '平台名称不能为空' })
+          return
+        }
+        if (name.length > 40) {
+          send(res, 400, { error: '平台名称最多 40 个字符' })
+          return
+        }
+        const api = String(body.api || (existing && existing.api) || 'openai-completions')
+        if (!ALLOWED_APIS.includes(api)) {
+          send(res, 400, { error: `不支持的协议：${api}` })
+          return
+        }
+        let baseURL
+        try {
+          baseURL = normalizeBaseURL(body.baseURL || (existing && existing.baseURL))
+        } catch (e) {
+          send(res, 400, { error: String((e && e.message) || e) })
+          return
+        }
+        const key = String(body.key || '').trim() || (existing && existing.key) || ''
+        if (!key) {
+          send(res, 400, { error: 'API Key 不能为空' })
+          return
+        }
+        const webURL = String(body.webURL || (existing && existing.webURL) || '').trim()
+        if (webURL && !/^https?:\/\//i.test(webURL)) {
+          send(res, 400, { error: '网页地址需以 http(s):// 开头（可留空）' })
+          return
+        }
+        const contextWindow = Number(body.contextWindow)
+        const supplied = Array.isArray(body.models) ? normalizeModels(body.models) : null
+        let models = supplied
+        if (!models) {
+          let discovered = null
+          try {
+            discovered = await listProviderModels({ api, baseURL }, { api, baseURL, key })
+          } catch {}
+          const picked = discovered ? pickModels(discovered) : []
+          models = picked.length ? picked.map((x) => ({ id: x, name: x })) : null
+        }
+        if (!models) {
+          send(res, 200, { ok: false, baseURL, needsManualModels: true, error: '没能自动拉到模型列表，请手动填写模型 id 后再保存' })
+          return
+        }
+        if (Number.isFinite(contextWindow) && contextWindow > 0) {
+          models = models.map((m) => ({ ...m, contextWindow: Math.floor(contextWindow) }))
+        }
+        const targetId = existing ? id : customIdFor(vault, name)
+        vault.providers = vault.providers || {}
+        vault.providers[targetId] = {
+          custom: true,
+          displayName: name,
+          api,
+          baseURL,
+          key,
+          models,
+          webURL,
+          addedAt: existing ? existing.addedAt || nowIso() : nowIso(),
+          updatedAt: nowIso(),
+        }
+        saveVault(vault)
+        try {
+          const result = await applyProvider(ctx, vault, targetId)
+          saveVault(vault)
+          send(res, 200, { ok: true, id: targetId, routeId: result.routeId, modelCount: result.models.length, applied: true })
+        } catch (e) {
+          saveVault(vault)
+          send(res, 200, { ok: true, id: targetId, applied: false, applyError: String((e && e.message) || e) })
+        }
+      })
+
       // --- 检测模型（listOnly 只列候选，不写配置） ---
       registerApi(ctx, disposers, '/keykeeper/api/provider/detect', async (req, res) => {
         const vault = requireUnlocked()
         const body = await readJson(req)
         const id = String(body.providerId || body.id || '').trim()
-        const provider = PROVIDER_MAP.get(id)
+        const provider = providerFor(vault, id)
         const entry = vault.providers && vault.providers[id]
         if (!provider || !entry || !entry.key) {
           send(res, 400, { error: '该平台还没有保存 Key' })
@@ -1482,7 +1819,7 @@ export default {
         const vault = requireUnlocked()
         const body = await readJson(req)
         const id = String(body.providerId || body.id || '').trim()
-        const provider = PROVIDER_MAP.get(id)
+        const provider = providerFor(vault, id)
         const entry = vault.providers && vault.providers[id]
         if (!provider || !entry || !entry.key) {
           send(res, 400, { error: '该平台还没有保存 Key' })
@@ -1507,7 +1844,7 @@ export default {
         const vault = requireUnlocked()
         const body = await readJson(req)
         const id = String(body.providerId || body.id || '').trim()
-        const provider = PROVIDER_MAP.get(id)
+        const provider = providerFor(vault, id)
         const entry = vault.providers && vault.providers[id]
         if (!provider || !entry || !entry.key) {
           send(res, 400, { error: '该平台还没有保存 Key' })

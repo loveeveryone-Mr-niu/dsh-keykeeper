@@ -301,6 +301,334 @@ window.__ModuleLoader__.load({
       const [applyResult, setApplyResult] = useState(null)
       const [probe, setProbe] = useState({})
       const [picker, setPicker] = useState(null)
+      const [editor, setEditor] = useState(null)
+
+      const API_LABELS = {
+        'openai-completions': 'OpenAI Chat Completions（绝大多数三方 API / 中转站）',
+        'openai-responses': 'OpenAI Responses API',
+        'anthropic-messages': 'Anthropic Messages（Claude 协议）',
+        'google-generative-ai': 'Gemini API（Google 协议）',
+      }
+
+      const patchEditor = (patch) => setEditor((e) => (e ? { ...e, ...patch } : e))
+
+      const openEditor = (p) => {
+        const modelIds = p && p.models ? p.models.map((m) => (typeof m === 'string' ? m : m.id)) : []
+        const base = {
+          mode: p ? 'edit' : 'new',
+          id: p ? p.id : '',
+          name: p ? p.name : '',
+          address: p && p.baseURL ? p.baseURL : '',
+          api: (p && p.api) || 'openai-completions',
+          key: '',
+          webURL: (p && p.recharge) || '',
+          contextWindow: p && p.models && p.models[0] && p.models[0].contextWindow ? String(p.models[0].contextWindow) : '',
+          models: modelIds,
+          manual: false,
+          manualText: modelIds.join('\n'),
+          available: [],
+          query: '',
+          loadingModels: false,
+          modelsError: '',
+          probing: false,
+          probe: null,
+          saving: false,
+        }
+        setEditor(base)
+      }
+
+      const probeAddress = async () => {
+        if (!editor) return
+        const input = editor.address.trim()
+        if (!input) return toast('先填 API 地址或域名')
+        patchEditor({ probing: true, probe: null })
+        try {
+          const res = await api('/provider/probe', { input, key: (editor.key || '').trim() })
+          const next = { probing: false, probe: res }
+          if (res.best && (res.best.verdict === 'ok' || res.best.verdict === 'auth')) next.address = res.best.baseURL
+          patchEditor(next)
+          if (res.best && res.best.verdict === 'ok') toast(`探测成功：${res.best.baseURL}（接口报告 ${res.best.count} 个模型）`)
+          else if (res.best && res.best.verdict === 'auth') toast('这个地址像是 API，但 Key 无效或还没填')
+          else toast('没探测到可用地址，请看下方每个候选的结果')
+        } catch (e) {
+          patchEditor({ probing: false })
+          toast(String(e.message || e))
+        }
+      }
+
+      const fetchModels = async () => {
+        if (!editor) return
+        const key = (editor.key || '').trim()
+        if (!key && editor.mode !== 'edit') return toast('先填 API Key')
+        if (!editor.address.trim()) return toast('先填 API 地址')
+        patchEditor({ loadingModels: true, modelsError: '' })
+        try {
+          const res = await api('/provider/custom/models', {
+            id: editor.id || undefined,
+            api: editor.api,
+            baseURL: editor.address.trim(),
+            key,
+          })
+          if (!res.ok) {
+            patchEditor({ loadingModels: false, modelsError: res.error || '拉取失败', manual: true })
+            toast('拉取失败：' + (res.error || '未知错误'))
+            return
+          }
+          const list = res.models || []
+          patchEditor({
+            loadingModels: false,
+            available: list,
+            models: (editor.models || []).filter((id) => list.includes(id)),
+            manual: list.length === 0,
+          })
+          toast(`拉到 ${list.length} 个模型，勾选要写进 DSH 的`)
+        } catch (e) {
+          patchEditor({ loadingModels: false, modelsError: String(e.message || e), manual: true })
+          toast(String(e.message || e))
+        }
+      }
+
+      const saveCustom = async () => {
+        if (!editor) return
+        const name = editor.name.trim()
+        const address = editor.address.trim()
+        if (!name) return toast('平台名称不能为空')
+        if (!address) return toast('API 地址不能为空')
+        if (!editor.id && !editor.key.trim()) return toast('API Key 不能为空')
+        const picked = editor.manual
+          ? editor.manualText.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)
+          : editor.models || []
+        const models = Array.from(new Set(picked))
+        if (!models.length) return toast('至少选一个模型，或手动填写模型 id')
+        patchEditor({ saving: true })
+        try {
+          const payload = {
+            name,
+            api: editor.api,
+            baseURL: address,
+            key: editor.key.trim(),
+            webURL: editor.webURL.trim(),
+            models,
+          }
+          if (editor.id) payload.id = editor.id
+          const cw = Number(editor.contextWindow)
+          if (Number.isFinite(cw) && cw > 0) payload.contextWindow = Math.floor(cw)
+          const res = await api('/provider/custom/save', payload)
+          if (!res.ok) {
+            patchEditor({ saving: false, manual: true, modelsError: res.error || '保存失败' })
+            toast(res.error || '保存失败')
+            return
+          }
+          setEditor(null)
+          toast(res.applied ? `已保存并写入 DSH：${res.modelCount} 个模型` : `已保存，但写入 DSH 失败：${res.applyError || ''}`)
+          await refresh()
+        } catch (e) {
+          patchEditor({ saving: false })
+          toast(String(e.message || e))
+        }
+      }
+
+      let editorModal = null
+      if (editor && createPortal) {
+        const q = editor.query.trim().toLowerCase()
+        const filtered = q ? editor.available.filter((id) => id.toLowerCase().includes(q)) : editor.available
+        const toggleModel = (id) => {
+          const on = (editor.models || []).includes(id)
+          patchEditor({ models: on ? editor.models.filter((x) => x !== id) : (editor.models || []).concat(id) })
+        }
+        const verdictText = (r) => {
+          if (r.verdict === 'ok') return `✅ 可用 · ${r.count || 0} 个模型 · ${r.ms}ms`
+          if (r.verdict === 'auth') return '⚠️ 地址像是 API，但 401（Key 无效/未填）'
+          if (r.verdict === 'json-empty') return '⚠️ 返回 JSON 但没有模型列表'
+          if (r.verdict === 'unreachable') return '❌ 连不上：' + (r.error || '超时')
+          if (r.verdict === 'not-api') return '❌ 不是 API 地址（返回 404 或网页）'
+          return '❌ ' + (r.error || `HTTP ${r.status}`)
+        }
+        editorModal = createPortal(
+          h(
+            'div',
+            { className: 'kk-overlay', onMouseDown: (e) => { if (e.target === e.currentTarget) setEditor(null) } },
+            h(
+              'div',
+              { className: 'kk-modal', style: { width: 'min(720px, 94vw)' }, onMouseDown: (e) => e.stopPropagation() },
+              h(
+                'div',
+                { className: 'kk-modal-head' },
+                h('div', { className: 'kk-title' }, editor.mode === 'edit' ? `编辑「${editor.name}」` : '自定义平台（导入三方 API）'),
+                h('span', { className: 'kk-sub' }, '名称随便起；只有 API 地址必须真实'),
+                h('button', { className: 'kk-btn', onClick: () => setEditor(null) }, '关闭'),
+              ),
+              h(
+                'div',
+                { className: 'kk-body' },
+                h(
+                  'div',
+                  { className: 'kk-field' },
+                  h('span', null, '平台名称'),
+                  h('input', {
+                    className: 'kk-input',
+                    placeholder: '例如：我的中转站',
+                    value: editor.name,
+                    onChange: (e) => patchEditor({ name: e.target.value }),
+                  }),
+                ),
+                h(
+                  'div',
+                  { className: 'kk-field' },
+                  h('span', null, 'API 地址'),
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: 8 } },
+                    h('input', {
+                      className: 'kk-input kk-grow',
+                      placeholder: 'https://api.example.com/v1（只填域名也行，点右侧探测）',
+                      value: editor.address,
+                      onChange: (e) => patchEditor({ address: e.target.value }),
+                    }),
+                    h(
+                      'button',
+                      { className: 'kk-btn', disabled: editor.probing || !editor.address.trim(), onClick: probeAddress },
+                      editor.probing ? '探测中…' : '探测地址',
+                    ),
+                  ),
+                  h('span', { className: 'kk-muted' }, '带 /chat/completions 也能识别；只填域名会依次尝试 /v1、api. 前缀、/openai/v1 等组合。'),
+                  editor.probe
+                    ? h(
+                        'div',
+                        { className: 'kk-banner', style: { marginTop: 4 } },
+                        h('div', { className: 'kk-muted' }, '点一条候选直接用：'),
+                        (editor.probe.results || []).map((r) =>
+                          h(
+                            'div',
+                            {
+                              key: r.baseURL,
+                              style: { display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0', cursor: 'pointer' },
+                              onClick: () => patchEditor({ address: r.baseURL }),
+                            },
+                            h('span', { style: { fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 11 } }, r.baseURL),
+                            h('span', { className: r.verdict === 'ok' ? 'kk-ok' : r.verdict === 'auth' ? 'kk-warn' : 'kk-err' }, verdictText(r)),
+                          ),
+                        ),
+                      )
+                    : null,
+                ),
+                h(
+                  'div',
+                  { className: 'kk-field' },
+                  h('span', null, '协议'),
+                  h(
+                    'select',
+                    {
+                      className: 'kk-input',
+                      value: editor.api,
+                      onChange: (e) => patchEditor({ api: e.target.value }),
+                    },
+                    Object.keys(API_LABELS).map((v) => h('option', { key: v, value: v }, API_LABELS[v])),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'kk-field' },
+                  h('span', null, 'API Key'),
+                  h('input', {
+                    className: 'kk-input',
+                    type: 'password',
+                    autoComplete: 'off',
+                    placeholder: editor.mode === 'edit' ? '留空 = 不修改已保存的 Key' : 'sk-...',
+                    value: editor.key,
+                    onChange: (e) => patchEditor({ key: e.target.value }),
+                  }),
+                ),
+                h(
+                  'div',
+                  { className: 'kk-field' },
+                  h('span', null, '网页地址（选填，只用来做「控制台/充值」跳转）'),
+                  h('input', {
+                    className: 'kk-input',
+                    placeholder: 'https://example.com',
+                    value: editor.webURL,
+                    onChange: (e) => patchEditor({ webURL: e.target.value }),
+                  }),
+                ),
+                h(
+                  'div',
+                  { className: 'kk-field' },
+                  h('span', null, '上下文长度（选填，token；不知道就留空）'),
+                  h('input', {
+                    className: 'kk-input',
+                    type: 'number',
+                    placeholder: '例如 128000',
+                    value: editor.contextWindow,
+                    onChange: (e) => patchEditor({ contextWindow: e.target.value }),
+                  }),
+                ),
+                h(
+                  'div',
+                  { className: 'kk-field' },
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+                    h('span', null, `模型（已选 ${(editor.models || []).length} 个）`),
+                    h('button', { className: 'kk-btn', disabled: editor.loadingModels, onClick: fetchModels }, editor.loadingModels ? '拉取中…' : '获取模型列表'),
+                    h(
+                      'button',
+                      { className: 'kk-btn', onClick: () => patchEditor({ manual: !editor.manual }) },
+                      editor.manual ? '改用列表勾选' : '手动填写模型 id',
+                    ),
+                  ),
+                  editor.modelsError ? h('span', { className: 'kk-err' }, editor.modelsError) : null,
+                  editor.manual
+                    ? h('textarea', {
+                        className: 'kk-textarea',
+                        placeholder: '一行一个模型 id，例如\ngpt-4o-mini\nclaude-sonnet-4-5',
+                        value: editor.manualText,
+                        onChange: (e) => patchEditor({ manualText: e.target.value }),
+                      })
+                    : editor.available.length
+                      ? h(
+                          'div',
+                          null,
+                          h('input', {
+                            className: 'kk-input',
+                            style: { width: '100%', marginBottom: 6 },
+                            placeholder: '搜索模型 id…',
+                            value: editor.query,
+                            onChange: (e) => patchEditor({ query: e.target.value }),
+                          }),
+                          h(
+                            'div',
+                            { style: { display: 'flex', gap: 6, marginBottom: 4 } },
+                            h('button', { className: 'kk-btn', onClick: () => patchEditor({ models: editor.available.slice() }) }, '全选'),
+                            h('button', { className: 'kk-btn', onClick: () => patchEditor({ models: [] }) }, '清空'),
+                          ),
+                          h(
+                            'div',
+                            { className: 'kk-scroll', style: { maxHeight: '28vh' } },
+                            filtered.map((id) =>
+                              h(
+                                'label',
+                                { key: id, style: { display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0', cursor: 'pointer' } },
+                                h('input', { type: 'checkbox', checked: (editor.models || []).includes(id), onChange: () => toggleModel(id) }),
+                                h('span', { style: { fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12 } }, id),
+                              ),
+                            ),
+                          ),
+                        )
+                      : h('span', { className: 'kk-muted' }, '点「获取模型列表」自动拉取，拉不到就点「手动填写模型 id」。'),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'kk-modal-head', style: { borderTop: '0.5px solid var(--dsw-alias-border-l2, #3a3a3a)', borderBottom: 'none' } },
+                h('span', { className: 'kk-sub kk-grow' }, '保存后会立刻写入 kk-<自定义 id> 路由，模型选择器里马上可选。'),
+                h('button', { className: 'kk-btn', onClick: () => setEditor(null) }, '取消'),
+                h('button', { className: 'kk-btn kk-btn-primary', disabled: editor.saving, onClick: saveCustom }, editor.saving ? '保存中…' : '保存并写入 DSH'),
+              ),
+            ),
+          ),
+          document.body,
+        )
+      }
 
       const save = async (providerId, key) => {
         if (!key || !key.trim()) return toast('Key 不能为空')
@@ -547,6 +875,7 @@ window.__ModuleLoader__.load({
           { style: { display: 'flex', gap: 8, alignItems: 'center' } },
           h('button', { className: 'kk-btn kk-btn-primary', disabled: busy, onClick: applyAll }, '写入 DSH（应用到模型选择器）'),
           h('button', { className: 'kk-btn', onClick: () => setImportOpen((v) => !v) }, importOpen ? '收起批量导入' : '批量导入 keys.txt'),
+          h('button', { className: 'kk-btn', onClick: () => openEditor(null) }, '➕ 自定义平台'),
           h('span', { className: 'kk-sub kk-grow' }, '写入后模型选择器里会出现 kk-<平台> 路由'),
         ),
         importOpen
@@ -621,6 +950,9 @@ window.__ModuleLoader__.load({
                     },
                   }),
                   h('button', { className: 'kk-btn', disabled: busy, onClick: () => save(p.id, drafts[p.id]) }, '保存'),
+                  p.custom
+                    ? h('button', { className: 'kk-btn', disabled: busy, onClick: () => openEditor(p) }, '编辑')
+                    : null,
                   p.keyConfigured
                     ? h('button', { className: 'kk-btn kk-btn-danger', disabled: busy, onClick: () => remove(p.id) }, '删除')
                     : null,
@@ -681,6 +1013,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         pickerModal,
+        editorModal,
       )
     }
 

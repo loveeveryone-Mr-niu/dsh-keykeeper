@@ -115,6 +115,14 @@ check(
   registered2,
 )
 
+const clientSrc = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+check('custom platform entry button', clientSrc.includes('➕ 自定义平台'))
+check('probe endpoint wired', clientSrc.includes("api('/provider/probe'"))
+check('custom models endpoint wired', clientSrc.includes("api('/provider/custom/models'"))
+check('custom save endpoint wired', clientSrc.includes("api('/provider/custom/save'"))
+check('editor modal mounted', clientSrc.includes('editorModal,'))
+check('edit entry for custom provider', clientSrc.includes('openEditor(p)'))
+
 const failed = results.filter((r) => !r.ok).length
 console.log('\n' + (failed ? failed + ' FAILED' : 'ALL PASS') + ' (' + results.length + ' checks)')
 process.exit(failed ? 1 : 0)

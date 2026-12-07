@@ -350,6 +350,144 @@ check('remove route + credential', r.code === 200 && removedCreds.includes('KEYK
   r = await call('/keykeeper/api/vault/lock', 'POST', {})
 }
 
+// ---------------------------------------------------------------------------
+// 自定义平台 + 地址探测助手
+// ---------------------------------------------------------------------------
+const realFetch = globalThis.fetch
+const fetchLog = []
+function stubJson(status, obj) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'application/json' },
+    async text() {
+      return JSON.stringify(obj)
+    },
+  }
+}
+globalThis.fetch = async (url, init = {}) => {
+  const u = String(url)
+  const auth = init.headers && init.headers.authorization
+  fetchLog.push({ url: u, auth: auth || null })
+  if (u.startsWith('https://manual.example.com')) return stubJson(404, { error: 'nope' })
+  if (u.startsWith('https://relay.example.com/v1/models')) return stubJson(404, { error: 'not found' })
+  if (u.startsWith('https://api.relay.example.com/v1/models')) {
+    if (!auth) return stubJson(401, { error: 'invalid api key' })
+    return stubJson(200, { data: [{ id: 'gpt-4o-mini' }, { id: 'text-embedding-3-small' }, { id: 'claude-sonnet-4-5' }] })
+  }
+  return stubJson(404, { error: 'unexpected ' + u })
+}
+
+r = await call('/keykeeper/api/vault/unlock', 'POST', { password: 'legacypass123' })
+check('re-unlock for custom tests', r.code === 200 && r.json().ok === true, r)
+
+r = await call('/keykeeper/api/provider/probe', 'POST', { input: 'relay.example.com' })
+const probePick = fetchLog.find((x) => x.url === 'https://api.relay.example.com/v1/models')
+check('probe tries api. subdomain', r.code === 200 && (r.json().candidates || []).includes('https://api.relay.example.com/v1'), r.json().candidates)
+check('probe classifies 401 as auth', r.json().results.some((x) => x.verdict === 'auth'), r.json().results)
+check('probe without key sends no auth header', Boolean(probePick) && probePick.auth === null, probePick)
+
+r = await call('/keykeeper/api/provider/probe', 'POST', { input: 'relay.example.com', key: 'sk-relay-1' })
+check(
+  'probe with key finds usable base',
+  r.code === 200 && r.json().best && r.json().best.verdict === 'ok' && r.json().best.baseURL === 'https://api.relay.example.com/v1',
+  r.json().best,
+)
+check('probe response never echoes key', !JSON.stringify(r.json()).includes('sk-relay-1'), 'key leaked into probe response')
+
+r = await call('/keykeeper/api/provider/custom/models', 'POST', {
+  api: 'openai-completions',
+  baseURL: 'https://api.relay.example.com/v1/chat/completions',
+  key: 'sk-relay-1',
+})
+check(
+  'custom/models normalizes baseURL',
+  r.code === 200 && r.json().ok === true && r.json().baseURL === 'https://api.relay.example.com/v1',
+  r.json(),
+)
+check(
+  'custom/models filters embeddings',
+  r.json().ok === true && r.json().models.includes('gpt-4o-mini') && !r.json().models.some((m) => m.includes('embedding')),
+  r.json().models,
+)
+
+r = await call('/keykeeper/api/provider/custom/save', 'POST', {
+  name: 'My Relay',
+  api: 'openai-completions',
+  baseURL: 'https://api.relay.example.com/v1/chat/completions',
+  key: 'sk-relay-1',
+  models: ['gpt-4o-mini', 'claude-sonnet-4-5'],
+  contextWindow: 128000,
+})
+const customId = 'custom-my-relay'
+const customRoute = 'kk-custom-my-relay'
+check(
+  'custom/save applies route',
+  r.code === 200 && r.json().ok === true && r.json().applied === true && r.json().routeId === customRoute,
+  r.json(),
+)
+const written = settingsValue.providers[customRoute] || {}
+check(
+  'custom route config',
+  written.api === 'openai-completions' && written.baseURL === 'https://api.relay.example.com/v1' && written.displayName === 'My Relay',
+  written,
+)
+check('custom route keeps contextWindow', (written.models || [])[0] && written.models[0].contextWindow === 128000, written.models)
+check(
+  'custom credential written',
+  createdCreds.get('KEYKEEPER_KK_CUSTOM_MY_RELAY_API_KEY') === 'sk-relay-1',
+  createdCreds.get('KEYKEEPER_KK_CUSTOM_MY_RELAY_API_KEY'),
+)
+
+r = await call('/keykeeper/api/status', 'GET')
+const customRow = (r.json().providers || []).find((p) => p.id === customId)
+check(
+  'status lists custom provider',
+  Boolean(customRow) && customRow.custom === true && customRow.applied === true && customRow.keyConfigured === true,
+  customRow,
+)
+
+r = await call('/keykeeper/api/provider/detect', 'POST', { providerId: customId })
+check('custom detect works', r.code === 200 && r.json().ok === true && r.json().applied === customRoute, r.json())
+
+r = await call('/keykeeper/api/provider/set-default', 'POST', { providerId: customId, model: 'gpt-4o-mini' })
+check(
+  'custom set default',
+  r.code === 200 && r.json().ok === true && defaultModel && defaultModel.provider === customRoute,
+  { result: r.json(), defaultModel },
+)
+
+r = await call('/keykeeper/api/provider/custom/save', 'POST', {
+  name: 'Bad Http',
+  api: 'openai-completions',
+  baseURL: 'http://evil.example.com/v1',
+  key: 'sk-x',
+})
+check('custom/save rejects public http', r.code === 400 && /https/.test(r.json().error || ''), r)
+
+r = await call('/keykeeper/api/provider/custom/save', 'POST', {
+  name: 'Manual Site',
+  api: 'openai-completions',
+  baseURL: 'https://manual.example.com/v1',
+  key: 'sk-m',
+})
+check(
+  'custom/save asks for manual models',
+  r.code === 200 && r.json().ok === false && r.json().needsManualModels === true,
+  r.json(),
+)
+
+r = await call('/keykeeper/api/keys/remove', 'POST', { providerId: customId })
+check(
+  'custom remove revokes route and credential',
+  r.code === 200 && removedCreds.includes('KEYKEEPER_KK_CUSTOM_MY_RELAY_API_KEY') && !settingsValue.providers[customRoute],
+  r.json(),
+)
+r = await call('/keykeeper/api/status', 'GET')
+check('custom removed from status', !(r.json().providers || []).some((p) => p.id === customId), 'custom id still listed')
+
+globalThis.fetch = realFetch
+
 r = await call('/keykeeper/api/status', 'GET', undefined, { host: 'evil.example.com:80' })
 check('non-loopback host rejected', r.code === 403, r)
 

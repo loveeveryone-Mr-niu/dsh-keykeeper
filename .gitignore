@@ -1,4 +1,11 @@
-﻿node_modules/
+node_modules/
 *.log
 .DS_Store
 Thumbs.db
+
+# 插件数据：加密保险库 vault.json、余额缓存 balance-cache.json、挂载戳 last-mount.json
+# 虽然是密文也不该进仓库；换电脑靠拷文件夹，不靠 git
+data/
+
+# 测试时生成的临时输出
+test-out*.txt
