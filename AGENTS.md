@@ -4,10 +4,10 @@
 
 ## 当前状态（2026-12-07，接手指南）
 
-- 版本 **0.4.4**（GitHub 上仍是 `v0.4.1`，0.4.3/0.4.4 待发 Release）；以 `link:` 方式装在 profile `desktop`（`dsh.profile.bundles` 含 `dsh-keykeeper`，依赖指向本目录），源码即运行代码。
+- 版本 **0.4.5**（GitHub `main` 已同步到 tag `v0.4.5`；Release 页仍需你自己点）；以 `link:` 方式装在 profile `desktop`（`dsh.profile.bundles` 含 `dsh-keykeeper`，依赖指向本目录），源码即运行代码。
 - 数据目录 0.4.2 起默认在**插件目录内** `<插件目录>\data\`（`vault.json` / `balance-cache.json` / `last-mount.json`），旧位置 `$DSH_HOME\keykeeper\` 首次加载时自动复制一份过来（只复制不删除）。环境变量：`DSH_KEYKEEPER_DATA` 换整个目录，`DSH_KEYKEEPER_VAULT` 精确指定库文件（设了就不自动迁移）。
 - 测试基线：Host **74 项**、Client **20 项**、迁移 **5 项**（`test/migrate.test.mjs` 3 + `test/migrate-guard.test.mjs` 2），全过；`node --check index.js client.js` 通过。
-- 最近一轮改动：⓪ 2026-11-26 目录改名（`api管理器-试做` → `dsh-api管理器-11.26`）致 profile 的 `link:` 失效、插件整页消失；已 `remove_bundle` + `install_bundle` 重装到新路径，保险库数据未动。① 保存 Key 后自动探测真实模型（`/provider/detect`）并写入路由，新增「测试对话」「设为默认」；② 硅基流动余额接口下线，移除适配器（改为无余额接口），补 StepFun 余额；③ 自动锁可配（0/5/15/30/60/240 分钟，默认 15），锁定页只读显示余额；④ 修复 3 个平台的控制台/充值链接（见「链接目录维护」）；⑤ 2026-11-26 首次发布到 GitHub（`loveeveryone-Mr-niu/dsh-keykeeper`，`main` + 标签 `v0.4.1`），并解决本机 `https://github.com` 不通的问题（改走 SSH 443 通道，见「发布与上传（GitHub）」）；⑥ 2026-12-07 **便携化**：保险库搬进插件目录 `data\`，换电脑=拷文件夹；`data/` 已进 `.gitignore`；插件在 2026-12-07 被重新 `install_bundle` 装回 profile（此前 bundle 已不在清单里，仅剩 node_modules 软链）；⑦ 2026-12-07 **自定义平台 + 地址探测助手**：密钥页「➕ 自定义平台」可接任意 OpenAI/Anthropic/Gemini 兼容接口（中转站、自建网关、本地代理），新增 `/provider/probe`、`/provider/custom/models`、`/provider/custom/save` 三个接口，自定义平台存在 `vault.providers[id].custom`，路由 `kk-custom-*`，可编辑/删除；⑧ 2026-12-07 **探测支持「给网页」**：`probeCandidates` 改 async，先 GET 用户给的网页、从源码抽 `baseURL`/`/v1` 端点（**不带 Key**），再用 `hostVariants` 推导 `api.<原主机>`、`api.<主域名>`（`registrableDomain` 自动跳过 cloud./console./platform. 等前缀），候选上限 8；实测粘 `https://cloud.siliconflow.cn` 可命中 `https://api.siliconflow.cn/v1`（无 Key 返回 401 → 判为 auth）。
+- 最近一轮改动：⓪ 2026-11-26 目录改名（`api管理器-试做` → `dsh-api管理器-11.26`）致 profile 的 `link:` 失效、插件整页消失；已 `remove_bundle` + `install_bundle` 重装到新路径，保险库数据未动。① 保存 Key 后自动探测真实模型（`/provider/detect`）并写入路由，新增「测试对话」「设为默认」；② 硅基流动余额接口下线，移除适配器（改为无余额接口），补 StepFun 余额；③ 自动锁可配（0/5/15/30/60/240 分钟，默认 15），锁定页只读显示余额；④ 修复 3 个平台的控制台/充值链接（见「链接目录维护」）；⑤ 2026-11-26 首次发布到 GitHub（`loveeveryone-Mr-niu/dsh-keykeeper`，`main` + 标签 `v0.4.1`），并解决本机 `https://github.com` 不通的问题（改走 SSH 443 通道，见「发布与上传（GitHub）」）；⑥ 2026-12-07 **便携化**：保险库搬进插件目录 `data\`，换电脑=拷文件夹；`data/` 已进 `.gitignore`；插件在 2026-12-07 被重新 `install_bundle` 装回 profile（此前 bundle 已不在清单里，仅剩 node_modules 软链）；⑦ 2026-12-07 **自定义平台 + 地址探测助手**：密钥页「➕ 自定义平台」可接任意 OpenAI/Anthropic/Gemini 兼容接口（中转站、自建网关、本地代理），新增 `/provider/probe`、`/provider/custom/models`、`/provider/custom/save` 三个接口，自定义平台存在 `vault.providers[id].custom`，路由 `kk-custom-*`，可编辑/删除；⑧ 2026-12-07 **探测支持「给网页」**：`probeCandidates` 改 async，先 GET 用户给的网页、从源码抽 `baseURL`/`/v1` 端点（**不带 Key**），再用 `hostVariants` 推导 `api.<原主机>`、`api.<主域名>`（`registrableDomain` 自动跳过 cloud./console./platform. 等前缀），候选上限 8；实测粘 `https://cloud.siliconflow.cn` 可命中 `https://api.siliconflow.cn/v1`（无 Key 返回 401 → 判为 auth）；⑨ 2026-12-07 **目录再次改名** `已完成-dsh-api管理器-11.26` → `已完成-dsh-api管理器-12.07`：profile 的 `link:` 失效，用 `install_bundle` 重新指向新路径（`data\` 随目录一起搬走，保险库不受影响），并同步 AGENTS/README/使用说明里所有硬编码路径，版本升到 0.4.5。
 - 运行态证据：`<插件目录>\data\last-mount.json` 应显示 `version` 与当前 `package.json` 一致；旧位置 `$DSH_HOME/keykeeper/last-mount.json` 只在 0.4.1 及更早版本里更新。
 - 文档：`README.md`（概览）、`docs/使用说明.md`（用户全文）、`docs/marketplace-entry.yml`（市场投稿条目，`<owner>` 已填为 `loveeveryone-Mr-niu`）。
 - 仓库：已推送到 GitHub `loveeveryone-Mr-niu/dsh-keykeeper`（公开），`main` 分支 + 标签 `v0.4.1`；remote `origin` 为 **SSH 形式**（本机 HTTPS 被网络拦截）。发布/更新流程见「发布与上传（GitHub）」一节。
@@ -16,7 +16,7 @@
 ## 仓库结构
 
 ```
-dsh-api管理器-11.26/
+dsh-api管理器-12.07/
 ├─ package.json        # bundle 清单：dsh.bundle.patch + dsh.client
 ├─ cordis.patch.yml    # 插入 loader 条目 id: keykeeper
 ├─ index.js            # Host 端（Node，ESM，零 React 依赖）
@@ -102,8 +102,8 @@ dsh-api管理器-11.26/
 
 ```powershell
 $env:ELECTRON_RUN_AS_NODE='1'
-& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26\test\host.test.mjs'
-& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26\test\client.test.mjs'
+& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-12.07\test\host.test.mjs'
+& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-12.07\test\client.test.mjs'
 ```
 
 Host 逻辑用假 ctx 直接跑（不需要启动 DSH）：
@@ -183,7 +183,7 @@ req.method = 'POST'; req.headers = { host: '127.0.0.1:65193', 'x-keykeeper': '1'
 第 0 步：基线测试必须全过，否则不要发。
 
 ```powershell
-$d = 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26'
+$d = 'E:\deepseek研究成果\已完成-dsh-api管理器-12.07'
 $env:ELECTRON_RUN_AS_NODE='1'
 $exe = 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe'
 & $exe "$d\test\host.test.mjs"      # 基线 74 项全过
@@ -229,7 +229,7 @@ curl.exe -sS https://api.github.com/repos/loveeveryone-Mr-niu/dsh-keykeeper/cont
 
 - **本机（以 `link:` 安装、源码即运行）**：
   ```powershell
-  git -C 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26' pull
+  git -C 'E:\deepseek研究成果\已完成-dsh-api管理器-12.07' pull
   ```
   然后 toggle 插件禁用→启用（`plugin_manager set_plugin(include:keykeeper, enabled:false→true)`）让 Host 重新 import（**只改 `package.json` 不会触发重新 import**，见「版本与发布」），浏览器 `Ctrl+R` 刷新 Client。
 - **别的电脑**：带数据最省事的做法是整包拷插件文件夹（含 `data\`），再在新机插件页选该目录安装一次；或者 DSH → 设置 → 插件 → 安装，填 `git@github.com:loveeveryone-Mr-niu/dsh-keykeeper.git`（**别填 `https://github.com/...`**，对端网络可能同样被拦）。装成 git 克隆后用 `git pull` 更新——`pull` 不会动 `data\`（已被 `.gitignore` 忽略），**但 `git clean -xdf` 会连保险库一起删**，别在新克隆的目录里跑。

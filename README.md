@@ -3,8 +3,8 @@
 DSH 的本地钥匙保险库：集中保存各家模型 API Key、加密落盘、一键写入 DSH 模型配置，并顺带看余额、跳官方充值页。
 
 - 插件 ID：`dsh-keykeeper`（bundle 条目 `keykeeper`）
-- 版本：0.4.4（完整使用说明与排错见 [docs/使用说明.md](./docs/使用说明.md)）
-- 源码目录：`E:\deepseek研究成果\已完成-dsh-api管理器-11.26`
+- 版本：0.4.5（完整使用说明与排错见 [docs/使用说明.md](./docs/使用说明.md)）
+- 源码目录：`E:\deepseek研究成果\已完成-dsh-api管理器-12.07`
 - 已安装：以 `link:` 方式挂在 profile `desktop`（不复制源码，改完源码刷新/重启即生效）
 
 ## 功能
@@ -30,7 +30,7 @@ DSH 的本地钥匙保险库：集中保存各家模型 API Key、加密落盘�
 已安装。需要重装、换机器或从 GitHub 安装时：
 
 - **GitHub 仓库**：<https://github.com/loveeveryone-Mr-niu/dsh-keykeeper>（公开；`main` 分支，版本以 tag 标出）
-- 本机重装：GUI 设置 → 插件 → 安装 → 选择 `E:\deepseek研究成果\已完成-dsh-api管理器-11.26`；或双击 `scripts\install.cmd`（内部用 `powershell -ExecutionPolicy Bypass` 调 `install.ps1`；直接运行 `.ps1` 会被系统的执行策略拦住）。
+- 本机重装：GUI 设置 → 插件 → 安装 → 选择 `E:\deepseek研究成果\已完成-dsh-api管理器-12.07`；或双击 `scripts\install.cmd`（内部用 `powershell -ExecutionPolicy Bypass` 调 `install.ps1`；直接运行 `.ps1` 会被系统的执行策略拦住）。
 - 换机器 / 新机器安装：GUI 设置 → 插件 → 安装，填 `git@github.com:loveeveryone-Mr-niu/dsh-keykeeper.git`（本机网络连不上 `https://github.com`，必须用这个 SSH 地址；新机器需先把它的公钥加到 GitHub 账号）。
 - 不会命令行：仓库页 → `Code` → `Download ZIP`，解压后在本机插件页选该目录安装。
 
@@ -42,8 +42,8 @@ DSH 的本地钥匙保险库：集中保存各家模型 API Key、加密落盘�
 
 ```powershell
 $env:ELECTRON_RUN_AS_NODE='1'
-& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26\test\host.test.mjs'
-& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-11.26\test\client.test.mjs'
+& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-12.07\test\host.test.mjs'
+& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe' 'E:\deepseek研究成果\已完成-dsh-api管理器-12.07\test\client.test.mjs'
 ```
 
 当前基线：Host 74 项、Client 20 项、迁移 5 项，全部通过。
